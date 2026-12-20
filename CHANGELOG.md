@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`--memory-limit auto` now sets a soft limit on every mount and gateway, near the tier**
+  ([#447](https://github.com/scttfrdmn/lith/issues/447)). Where the tier fits the memory budget,
+  the limit is `tier + max(tier/4, 2 × --inflight-bytes)`, capped at 90% of the budget. Where it
+  doesn't, the limit is 90% of the budget, as before. Before this, `auto` left a fitting tier
+  uncapped, so the collector grew the heap to ~2× the tier. The default 25% tier was a ~50%
+  footprint, and a mount beside `vg` on a 384 GB box was OOM-killed at ~100 GB anon-rss and died
+  silently. The slack is not a pure multiple of the tier, because #452 measured the non-tier
+  live heap as roughly constant: a 3 GiB tier overshot a 5 GiB limit to 6.29 GiB.
+
+  **Measured** on a c8gd.16xlarge at the default tier (30.9 GiB, limit 41.4 GB), 5 interleaved
+  reps against `--memory-limit off`. Peak RSS fell from 49.7–58.9 GiB to **38.1–38.6 GiB**, at
+  the limit in every rep. That costs **+1.1% wall and +2.4% lith CPU** on reads served from a full
+  tier. An 8-reader cold run was +1.3% wall, marginal at n=5, with no CPU difference. Bytes
+  fetched and evictions were unchanged. `--memory-limit off` restores the old behaviour.
+
+  Both commands now resolve the limit after the inflight budget, still before the blockstore
+  exists. `docs/sizing.md` adds what readers see if the daemon is killed anyway: short reads that
+  look like end-of-file, not errors.
+
 ## [1.18.5] - 2026-12-20
 
 ### Security
