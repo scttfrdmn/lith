@@ -4,9 +4,9 @@ go 1.27.5
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.51.0
-	github.com/aws/aws-sdk-go-v2/config v1.33.16
-	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.8
-	github.com/aws/aws-sdk-go-v2/feature/s3/manager v1.23.22
+	github.com/aws/aws-sdk-go-v2/config v1.34.1
+	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.15
+	github.com/aws/aws-sdk-go-v2/feature/s3/manager v1.23.40
 	github.com/aws/aws-sdk-go-v2/service/ec2 v1.345.0
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.1
 	github.com/aws/smithy-go v1.31.0
@@ -22,7 +22,7 @@ require (
 
 require (
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.0 // indirect
-	github.com/aws/aws-sdk-go-v2/credentials v1.20.16 // indirect
+	github.com/aws/aws-sdk-go-v2/credentials v1.22.1 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.18 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.18 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.18 // indirect
@@ -30,10 +30,10 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.19 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.18 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.21.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/signin v1.12.4 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sso v1.39.4 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.4 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sts v1.51.9 // indirect
+	github.com/aws/aws-sdk-go-v2/service/signin v1.16.1 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sso v1.41.1 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.1 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sts v1.57.1 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
