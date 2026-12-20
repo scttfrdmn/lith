@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Built with Go 1.27.5** (was 1.27.4) for six standard-library advisories, all fixed in 1.27.5:
+  [GO-2026-7037](https://pkg.go.dev/vuln/GO-2026-7037) (media-type parsing allocations),
+  [GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038) (encoding/json memory on decode errors),
+  [GO-2026-7039](https://pkg.go.dev/vuln/GO-2026-7039) (mime/multipart header pinning),
+  [GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049) (HTTP/2 connection pooled under the
+  target authority through an HTTPS proxy),
+  [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051) (IDNA CPU in net/http) and
+  [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052) (ReverseProxy CPU on many trailers). lith
+  reaches net/http on every S3 request and serves HTTP on the `--metrics` and pprof endpoints.
+  CI's golangci-lint moves to v2.16.0 to match.
+
 ## [1.18.4] - 2026-11-12
 
 ### Added
