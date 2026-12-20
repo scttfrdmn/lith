@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.5] - 2026-12-20
+
 ### Security
 
 - **Built with Go 1.27.5** (was 1.27.4) for six standard-library advisories, all fixed in 1.27.5:
@@ -19,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052) (ReverseProxy CPU on many trailers). lith
   reaches net/http on every S3 request and serves HTTP on the `--metrics` and pprof endpoints.
   CI's golangci-lint moves to v2.16.0 to match.
+
+### Changed
+
+- Dependency updates: aws-sdk-go-v2 1.51.0, service/s3 1.119.1, feature/s3/manager 1.23.40,
+  service/ec2 1.345.0; klauspost/compress 1.21.0. No behaviour change is intended.
 
 ## [1.18.4] - 2026-11-12
 
@@ -3985,7 +3992,8 @@ Hardening and docs currency from an external review of v0.2.0. No new mechanisms
 - In-process fake S3 (ListObjectsV2/HeadObject/GetObject with Range) backing all
   unit tests, which run with the race detector and touch no network.
 
-[Unreleased]: https://github.com/scttfrdmn/lith/compare/v1.18.4...HEAD
+[Unreleased]: https://github.com/scttfrdmn/lith/compare/v1.18.5...HEAD
+[1.18.5]: https://github.com/scttfrdmn/lith/compare/v1.18.4...v1.18.5
 [1.18.4]: https://github.com/scttfrdmn/lith/compare/v1.18.3...v1.18.4
 [1.18.3]: https://github.com/scttfrdmn/lith/compare/v1.18.2...v1.18.3
 [1.18.2]: https://github.com/scttfrdmn/lith/compare/v1.18.1...v1.18.2
