@@ -57,64 +57,118 @@ func TestMemBudgetIsTheTighterOfHostAndCgroup(t *testing.T) {
 	}
 }
 
-// THE AUTOMATIC LIMIT ENGAGES ONLY WHERE THE TIER IS ALREADY PREDICTED NOT TO FIT.
+// #447: `auto` sets a limit on EVERY mount with a known budget -- near the tier where it fits,
+// at the headroom where it does not.
 //
-// The property that lets it default on: it changes nothing for a configuration that was fine.
-// #314's first round recommended GOMEMLIMIT without setting it, because the right value depends
-// on what else is on the box; that objection is about imposing a limit on every mount, and does
-// not survive the case where the box is already predicted to OOM.
-func TestAutoMemoryLimitOnlyWhereTheTierCannotFit(t *testing.T) {
+// It used to leave a fitting tier uncapped, which let the collector grow the heap to ~2x the
+// tier: the default 25% became a ~50% footprint, and a mount beside a memory-heavy job was
+// OOM-killed and died silently. Swept across box sizes, because a rule that holds at one size
+// and not another is exactly what a single case misses.
+func TestAutoMemoryLimitIsAlwaysOn(t *testing.T) {
 	const gib = int64(1) << 30
+	const inflight = int64(1250000000) // 2 x 50 Gbps x 100 ms, the shipping default's shape
 
-	// The default tier must NEVER engage the limit, at any box size. Swept, because a fraction
-	// that holds at one size and not another is exactly the kind of thing a single case misses.
 	for _, budget := range []int64{2 * gib, 8 * gib, 32 * gib, 256 * gib, 2048 * gib} {
 		tier := memCacheDefaultFor(budget)
-		got, err := memoryLimitFor("auto", false, tier, budget)
+		got, err := memoryLimitFor("auto", false, tier, budget, inflight)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got != 0 {
-			t.Errorf("budget %d GiB, default tier %d GiB: auto set a limit of %d bytes. The "+
-				"default configuration must behave exactly as it did before this change",
+		if got <= tier {
+			t.Errorf("budget %d GiB, default tier %d GiB: auto limit %d is not above the tier; "+
+				"the default mount must get a limit it can meet", budget/gib, tier/gib, got)
+		}
+		// Uncapped, the collector targets ~2x the LIVE set, and the live set is the tier plus
+		// the bytes in flight -- not the tier alone. That is the slack's whole premise, so the
+		// reference here must be the same: a limit at or above it caps nothing.
+		if got >= 2*(tier+inflight) {
+			t.Errorf("budget %d GiB, default tier %d GiB: auto limit %d is at or above the "+
+				"~2x (tier + in flight) the collector reaches uncapped, so it caps nothing",
 				budget/gib, tier/gib, got)
+		}
+		if ceiling := int64(memLimitHeadroom * float64(budget)); got > ceiling {
+			t.Errorf("budget %d GiB: auto limit %d exceeds the %.0f%% ceiling %d",
+				budget/gib, got, 100*memLimitHeadroom, ceiling)
+		}
+		if w := memoryLimitWarning(got, tier); w != "" {
+			t.Errorf("budget %d GiB: the automatic limit trips its own warning: %s", budget/gib, w)
+		}
+	}
+}
+
+// The slack is max(tier/4, 2 x inflight): fixed-ish for small tiers, proportional for large.
+func TestAutoMemoryLimitSlack(t *testing.T) {
+	const gib = int64(1) << 30
+	const budget = 2048 * gib
+	cases := []struct {
+		name           string
+		tier, inflight int64
+		want           int64
+	}{
+		// #452's measured-good shape: a 3 GiB tier on c8a.16xlarge (~75 Gbps -> ~1.9 GB in
+		// flight). 1.25x would be 3.75 GiB, under the ~6 GiB that tier was measured to hold.
+		{"small tier, inflight wins", 3 * gib, 1875000000, 3*gib + 2*1875000000},
+		// #447's box: a 96 GiB default tier. tier/4 = 24 GiB dwarfs any inflight.
+		{"large tier, tier/4 wins", 96 * gib, 1250000000, 96*gib + 24*gib},
+		{"no inflight known", 8 * gib, 0, 10 * gib},
+	}
+	for _, c := range cases {
+		got, err := memoryLimitFor("auto", false, c.tier, budget, c.inflight)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != c.want {
+			t.Errorf("%s: auto limit %d, want %d", c.name, got, c.want)
 		}
 	}
 
-	// The boundary is the headroom warning's own condition, 2 x tier >= budget, so the warning
-	// and the limit cannot disagree about which configurations are at risk.
+	// Clamped to the headroom ceiling where the slack would push past it: a tier just under half
+	// a small budget with a large inflight.
+	const small = 8 * gib
+	tier := small/2 - 1
+	got, _ := memoryLimitFor("auto", false, tier, small, 4*gib)
+	sb := small // a variable, so the product is computed at run time like the code's
+	if ceiling := int64(memLimitHeadroom * float64(sb)); got != ceiling {
+		t.Errorf("tier %d on a %d budget with 4 GiB in flight: auto limit %d, want the ceiling %d",
+			tier, small, got, ceiling)
+	}
+
+	// Unknown budget: nothing to size against, so no limit -- and no tier, no limit.
+	if got, _ := memoryLimitFor("auto", false, 8*gib, 0, gib); got != 0 {
+		t.Errorf("unknown budget: auto limit %d, want 0", got)
+	}
+	if got, _ := memoryLimitFor("auto", false, 0, budget, gib); got != 0 {
+		t.Errorf("no tier: auto limit %d, want 0", got)
+	}
+}
+
+// A tier that cannot fit still gets the headroom limit, and the headroom warning and that limit
+// still agree on which configurations are at risk.
+func TestAutoMemoryLimitWhereTheTierCannotFit(t *testing.T) {
+	const gib = int64(1) << 30
 	const budget = 32 * gib
 	for _, c := range []struct {
-		tier    int64
-		engages bool
+		tier   int64
+		atRisk bool
 	}{
-		{budget/2 - 1, false}, // just fits
-		{budget / 2, true},    // the warning's threshold
+		{budget/2 - 1, false},
+		{budget / 2, true},
 		{budget * 6 / 10, true},
 	} {
-		got, err := memoryLimitFor("auto", false, c.tier, budget)
+		got, err := memoryLimitFor("auto", false, c.tier, budget, gib)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if (got > 0) != c.engages {
-			t.Errorf("tier %d of a %d budget: auto limit %d, engages=%v, want %v",
-				c.tier, budget, got, got > 0, c.engages)
+		b := budget // a variable, so the product is computed at run time like the code's
+		ceiling := int64(memLimitHeadroom * float64(b))
+		if c.atRisk && got != ceiling {
+			t.Errorf("tier %d of a %d budget: auto limit %d, want the headroom %d", c.tier, budget, got, ceiling)
 		}
-		warns := memTierHeadroomWarning(c.tier, budget, 0) != ""
-		if warns != c.engages {
-			t.Errorf("tier %d: the headroom warning fires=%v but the auto limit engages=%v; "+
-				"they must agree on which configurations are at risk", c.tier, warns, c.engages)
+		if !c.atRisk && got != min(autoMemoryLimit(c.tier, gib), ceiling) {
+			t.Errorf("tier %d of a %d budget: auto limit %d, want the near-tier rule", c.tier, budget, got)
 		}
-		if c.engages {
-			b := budget // a variable, so the product is computed at run time like the code's
-			if want := int64(memLimitHeadroom * float64(b)); got != want {
-				t.Errorf("tier %d: auto limit %d, want %d (%.0f%% of the budget)",
-					c.tier, got, want, 100*memLimitHeadroom)
-			}
-			if got >= budget {
-				t.Errorf("auto limit %d is not under the %d budget it exists to stay inside",
-					got, budget)
-			}
+		if warns := memTierHeadroomWarning(c.tier, budget, 0) != ""; warns != c.atRisk {
+			t.Errorf("tier %d: headroom warning fires=%v, want %v", c.tier, warns, c.atRisk)
 		}
 	}
 }
@@ -125,17 +179,17 @@ func TestMemoryLimitPrecedence(t *testing.T) {
 	const budget = 32 * gib
 	const riskyTier = 20 * gib // over half: auto would engage
 
-	got, _ := memoryLimitFor("auto", true, riskyTier, budget)
+	got, _ := memoryLimitFor("auto", true, riskyTier, budget, 0)
 	if got != 0 {
 		t.Errorf("with GOMEMLIMIT set, auto returned %d; the runtime has already applied the "+
 			"operator's value before main ran and lith must not override it", got)
 	}
 	for _, off := range []string{"off", "0", "OFF"} {
-		if got, _ := memoryLimitFor(off, false, riskyTier, budget); got != 0 {
+		if got, _ := memoryLimitFor(off, false, riskyTier, budget, 0); got != 0 {
 			t.Errorf("--memory-limit %s returned %d, want 0", off, got)
 		}
 	}
-	got, err := memoryLimitFor("24GiB", true, riskyTier, budget)
+	got, err := memoryLimitFor("24GiB", true, riskyTier, budget, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +197,7 @@ func TestMemoryLimitPrecedence(t *testing.T) {
 		t.Errorf("--memory-limit 24GiB returned %d; an explicit flag must win, including over "+
 			"GOMEMLIMIT", got)
 	}
-	if _, err := memoryLimitFor("plenty", false, riskyTier, budget); err == nil {
+	if _, err := memoryLimitFor("plenty", false, riskyTier, budget, 0); err == nil {
 		t.Error("--memory-limit plenty was accepted; a value that is not a size, auto or off " +
 			"must be an error rather than silently meaning no limit")
 	}
@@ -169,7 +223,7 @@ func TestMemoryLimitBelowTheTierWarns(t *testing.T) {
 	// the budget -- a configuration the operator typed, which then deserves the warning.
 	const budget = 32 * gib
 	for _, tier := range []int64{budget / 2, budget * 7 / 10, budget * 89 / 100} {
-		limit, _ := memoryLimitFor("auto", false, tier, budget)
+		limit, _ := memoryLimitFor("auto", false, tier, budget, 0)
 		if w := memoryLimitWarning(limit, tier); w != "" {
 			t.Errorf("tier %d: the automatic limit %d tripped its own warning", tier, limit)
 		}

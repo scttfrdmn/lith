@@ -138,10 +138,10 @@ func memBudgetFrom(memTotal int64, cgroupV2, cgroupV1 string) int64 {
 // NOT MEASURED HERE, and said so. It follows the Go team's own guidance for setting a memory
 // limit in a container -- leave 5-10% of headroom for memory the runtime does not account for
 // (stacks, the runtime's own structures, cgo, and here the kernel's FUSE buffers) -- taking the
-// conservative end. And its precise value matters less than it looks, for a reason that is
-// structural: the automatic limit only engages when the configuration is already predicted to
-// exceed the budget (see memoryLimitFor), so the comparison is not "0.90 versus 0.85" but "a
-// limit somewhere under the budget versus an OOM-kill". Any value in that band beats the kill.
+// conservative end. Its precise value matters less than it looks: it is used only where the
+// configuration is already predicted to exceed the budget, and as a ceiling on
+// autoMemoryLimit, so the comparison is not "0.90 versus 0.85" but "a limit somewhere under
+// the budget versus an OOM-kill". Any value in that band beats the kill.
 const memLimitHeadroom = 0.90
 
 // memoryLimitFor returns the soft memory limit to set, in bytes, or 0 to leave the runtime alone.
@@ -149,34 +149,59 @@ const memLimitHeadroom = 0.90
 //   - "off" or "0"       -> 0
 //   - an explicit size   -> that size; an operator who typed a number keeps it
 //   - "auto" (default)   -> 0 if GOMEMLIMIT is already set, since the runtime has honoured it
-//     before main ran; otherwise a limit at memLimitHeadroom of the budget, BUT ONLY WHEN the
-//     tier is already predicted not to fit (2 x tier >= budget, the same condition
-//     memTierHeadroomWarning fires on).
+//     before main ran, or if the budget is unknown; at memLimitHeadroom of the budget when the
+//     tier is already predicted not to fit (2 x tier >= budget, the condition
+//     memTierHeadroomWarning fires on); and otherwise autoMemoryLimit(tier, inflight), clamped
+//     to the same headroom.
 //
-// ★ THE AUTO CASE CHANGES NOTHING FOR A CONFIGURATION THAT WAS FINE. At the default 25% tier the
-// collector's target is ~50% of the budget, far under any limit, so a mount that has never been
-// at risk behaves exactly as before. The limit engages only where the alternative is the kernel
-// killing the process -- and the trade there is not subtle: with a limit the collector runs
-// harder (the Go runtime caps the extra GC CPU at about half the process), without it the
-// process dies. That is why this can default on where #314's first round recommended GOMEMLIMIT
-// without setting it: that ruling was about imposing a limit on every mount, and the objection
-// to that -- the right value depends on what else is on the box -- does not survive the case
-// where the box is already predicted to OOM.
-func memoryLimitFor(flag string, envSet bool, tier, budget int64) (int64, error) {
+// ★ AUTO USED TO CHANGE NOTHING FOR A CONFIGURATION THAT FIT, AND THAT WAS THE #447 BUG. The
+// ruling was that a limit on every mount imposes a value that depends on what else is on the
+// box. But leaving it unset does not avoid that dependency; it just picks the worst value for
+// it. Uncapped, the collector grows the heap to ~2x the tier, so the default 25% tier is a
+// footprint of ~50% of the box, and on a compute node the job wants that memory. A mount
+// beside vg on a 384 GB box was OOM-killed at ~100 GB anon-rss with the default tier, and it
+// died silently. A mount beside DeepVariant on a 123 GiB box died the same way at a 12 GiB
+// tier (#452). A limit near the tier keeps the tier, and with it warm re-read, while giving
+// back the collector's slack.
+//
+// The trade is GC CPU once the tier is full: the collector works to stay near the live set
+// instead of letting garbage double it. The Go runtime caps that at about half the process's
+// CPU. It was measured against --memory-limit off before this shipped (#447).
+func memoryLimitFor(flag string, envSet bool, tier, budget, inflight int64) (int64, error) {
 	switch strings.ToLower(strings.TrimSpace(flag)) {
 	case "off", "0":
 		return 0, nil
 	case "", "auto":
-		if envSet || budget <= 0 || tier <= 0 || 2*tier < budget {
+		if envSet || budget <= 0 || tier <= 0 {
 			return 0, nil
 		}
-		return int64(memLimitHeadroom * float64(budget)), nil
+		ceiling := int64(memLimitHeadroom * float64(budget))
+		if 2*tier >= budget {
+			return ceiling, nil
+		}
+		return min(autoMemoryLimit(tier, inflight), ceiling), nil
 	}
 	n, err := parseSize(flag)
 	if err != nil {
 		return 0, fmt.Errorf("--memory-limit: %w (want a size, \"auto\" or \"off\")", err)
 	}
 	return n, nil
+}
+
+// autoMemoryLimit is the soft limit `auto` sets for a tier that fits the budget: the tier plus
+// slack for the live heap that is not the tier (#447).
+//
+// THE SLACK IS max(tier/4, 2 x inflight), NOT A PURE MULTIPLE OF THE TIER, because the non-tier
+// live heap was measured to be roughly constant rather than proportional. In #452 a 3 GiB tier
+// overshot a 5 GiB limit to 6.29 GiB resident, and sat at 6.0 GiB under a 6 GiB limit. 1.25x
+// that tier is 3.75 GiB, below what it actually holds, so the collector would run continuously
+// against a target it cannot meet. What a mount holds beyond the tier is mostly bytes being
+// read off the wire, which --inflight-bytes bounds, so the slack is derived from the NIC like
+// that budget. On the c8a.16xlarge in #452, 2 x inflight is ~4 GB, which puts a 3 GiB tier at
+// ~6.75 GiB, just above the configuration measured to work. tier/4 governs large tiers, where
+// a fixed slack would be lost in the noise.
+func autoMemoryLimit(tier, inflight int64) int64 {
+	return tier + max(tier/4, 2*inflight)
 }
 
 // memoryLimitWarning returns a warning when a soft limit is set at or below the tier itself, ""
@@ -281,9 +306,9 @@ func memTierHeadroomWarning(tier, total, limit int64) string {
 // The effective limit is read back from the runtime rather than inferred, because GOMEMLIMIT may
 // have been set in the environment, in which case the runtime applied it before main ran and
 // memoryLimitFor deliberately returns 0 -- the warnings must still know a limit is in force.
-func applyMemoryLimit(log *slog.Logger, flag string, tier, budget int64) (int64, error) {
+func applyMemoryLimit(log *slog.Logger, flag string, tier, budget, inflight int64) (int64, error) {
 	envSet := os.Getenv("GOMEMLIMIT") != ""
-	want, err := memoryLimitFor(flag, envSet, tier, budget)
+	want, err := memoryLimitFor(flag, envSet, tier, budget, inflight)
 	if err != nil {
 		return 0, err
 	}
@@ -317,11 +342,11 @@ func applyMemoryLimit(log *slog.Logger, flag string, tier, budget int64) (int64,
 // DeepVariant job on a 123 GiB box ran lith beside ~112 GiB of its own processes. The budget was
 // the whole box, so a 12 GiB tier sat far under the point where `auto` engages, no limit was set,
 // the heap grew toward twice the tier, and the box died -- and nothing lith logged said that it
-// would take ~24 GiB. Learning that `auto` was off took a metrics scrape.
+// would take ~24 GiB. Learning that `auto` was off took a metrics scrape. (`auto` now sets a
+// limit on every mount, #447, so the uncapped projection is what `off` looks like.)
 //
-// Info, not a warning: the uncapped projection is the normal state of every default mount, and
-// lith cannot see what else on the host needs the memory. The operator can, so the line says
-// what to set.
+// Info, not a warning: lith cannot see what else on the host needs the memory. The operator
+// can, so the line says what the footprint rests on and what to set.
 //
 // Both figures are measured, not derived. Uncapped: next_gc at 2.03x the tier in #314's three
 // arms, and a VmHWM of 49.2 GiB for a 24 GiB tier in #452. Capped: VmHWM at the limit to within
@@ -336,9 +361,8 @@ func projectedFootprint(tier, limit int64) (int64, string) {
 			"not a cap, and resident memory has measured above it on a tight limit (6.29 GiB " +
 			"against 5 GiB, #452). Leave headroom on the host beyond it"
 	}
-	return 2 * tier, "about twice the tier: no memory limit is in force, and the collector " +
-		"grows the heap to ~2x the live set (measured 2.03x, #314). --memory-limit auto " +
-		"engages only when the tier is at least half the memory budget, and the budget is the " +
-		"whole box or cgroup, not what other processes leave free. On a box shared with a " +
-		"memory-heavy job, set --memory-limit to what the host can spare (#452)"
+	return 2 * tier, "about twice the tier: no memory limit is in force (--memory-limit off, " +
+		"or the memory budget could not be read), so the collector grows the heap to ~2x the " +
+		"live set (measured 2.03x, #314). On a box shared with a memory-heavy job, set " +
+		"--memory-limit to what the host can spare (#452)"
 }
