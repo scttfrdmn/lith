@@ -42,13 +42,22 @@ un-demanded (`--prefetch-budget`). Two consequences:
 ## Sharing the box with a memory-heavy job
 
 lith sizes itself from the **whole box** (or its cgroup), not from what your job leaves free.
-Uncapped, its footprint is about **twice `--mem-cache`**, because the tier is Go heap and the
-collector targets ~2× the live set. `--memory-limit auto` engages only when the tier is at least
-half the budget, so on a large box running a large job it stays off. Every start logs a
-`memory footprint` line with the projected figure and what it rests on.
+`--memory-limit auto` holds lith near its tier: about **1.25 × `--mem-cache`** at the default
+tier, where an uncapped Go heap would grow to ~2× ([#447](https://github.com/scttfrdmn/lith/issues/447)).
+But the default tier is still 25% of the whole box, so beside a job that wants most of the RAM,
+lith's ~31% can be the difference. Every start logs a `memory footprint` line with the projected
+figure and what it rests on.
 
 When the job itself uses most of the RAM, **cap lith explicitly**: a small `--mem-cache`, and
 `--memory-limit` set to what the host can spare. The limit is soft, so leave headroom beyond it.
+
+**If lith is killed anyway, readers do not get an error.** A FUSE daemon that dies takes the
+mount with it. Reads already in flight on open files come back short, which looks like
+end-of-file, so a streaming reader can finish "successfully" on a truncated input. Files
+opened afterwards fail with `ENOTCONN` ("Transport endpoint is not connected"). Seen in
+[#447](https://github.com/scttfrdmn/lith/issues/447): two `samtools view` readers stopped at
+166M and 543M of ~700M reads, with exit status 0. Check the read count or the output size, not
+only the exit code, and check lith's log for the kill.
 
 Measured ([#452](https://github.com/scttfrdmn/lith/issues/452)): DeepVariant packed three genomes
 deep on a `c8a.16xlarge` (123 GiB). Sixty-four make_examples processes do indexed region reads of
@@ -57,7 +66,7 @@ one 32 GB BAM through lith while earlier genomes' call_variants run, and the job
 
 | lith cap (`--mem-cache` / `--memory-limit`) | Outcome | lith peak RSS | min MemAvailable | S3 bytes vs distinct | Box wall, 3 genomes |
 |---|---|---|---|---|---|
-| 12 GiB / none | OOM when genome 3 started, twice | — | ~1.9 GiB before the kill | — | — |
+| 12 GiB / none (before #447's auto limit) | OOM when genome 3 started, twice | — | ~1.9 GiB before the kill | — | — |
 | 3 GiB / 6 GiB, 2 reps | all done, gVCFs identical | 6.0 GiB | 5.3–5.7 GiB | 1.001× | 2,689 s, 3,216 s |
 | 4 GiB / 7 GiB, 2 reps | all done, gVCFs identical | 7.0–7.1 GiB | 4.7 GiB | 1.0014× | 2,678 s, 2,682 s |
 | BAM copied to EBS, no lith | all done | — | 11.7 GiB | — | 2,723 s |
