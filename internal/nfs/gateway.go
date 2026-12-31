@@ -57,8 +57,23 @@ func Serve(ctx context.Context, ln net.Listener, cfg Config) error {
 	gonfs.SetLogger(newOpLogger(cfg.Logger, cfg.Metrics))
 	go h.srv.reap(ctx)
 	go func() { <-ctx.Done(); _ = ln.Close() }()
-	return gonfs.Serve(ln, h)
+	srv := &gonfs.Server{Handler: h, EnabledNFSVersions: servedNFSVersions}
+	return srv.Serve(ln)
 }
+
+// servedNFSVersions pins the gateway to NFSv3, the only version it is built, tested and
+// documented for.
+//
+// go-nfs v0.1.0 added NFSv4.0 and serves every version it has unless told otherwise. Taking
+// that release for its RPC-decoding denial-of-service fix (GHSA-j2j9-wf64-fw9p) would
+// otherwise have switched a second protocol on here, silently: a client that mounts without
+// vers=3 negotiates the highest version the server answers, and would have landed on a v4
+// implementation lith has never exercised, with its own open/lock state, outside the per-op
+// counters (v4 requests trace as "(nfs4.*)", which opLogger counts as unparsed), and against
+// docs that say NFSv3 only. Pinned, a v4 call gets PROG_MISMATCH naming 3..3 and the client
+// falls back to v3, exactly as it did against v0.0.4. Serving v4 is a decision to make on its
+// own, with its own tests -- not a side effect of a dependency bump; that decision is #472.
+var servedNFSVersions = []uint32{3}
 
 // newGateway builds the gateway's three pieces -- the shared server state, the read-only
 // filesystem, and the go-nfs handler -- applies Config's defaults, and wires them together.

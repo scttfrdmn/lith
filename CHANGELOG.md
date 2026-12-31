@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **NFS gateway: go-nfs 0.1.0 and go-nfs-client 0.0.1** (were 0.0.4 and a 2025 pseudo-version)
+  for [GHSA-j2j9-wf64-fw9p](https://github.com/willscott/go-nfs/security/advisories/GHSA-j2j9-wf64-fw9p)
+  (high). go-nfs 0.0.4 sized allocations from RPC and XDR lengths that the client declared,
+  before the bytes arrived. Any unauthenticated client that could reach `lith serve nfs`'s port
+  could make the gateway allocate up to ~2 GiB per request without sending the payload. The
+  advisory shows 8 MiB from 48 bytes. That could run the gateway out of memory, taking every
+  client's mount with it. FUSE mounts don't use go-nfs and were not affected.
+
+### Changed
+
+- **`lith serve nfs` serves NFSv3 only, explicitly.** go-nfs 0.1.0 adds NFSv4.0 and serves it by
+  default. The gateway now pins v3, so a client mounting without `vers=3` gets PROG_MISMATCH
+  and falls back to v3, as it did before. Whether to serve v4 is
+  [#472](https://github.com/scttfrdmn/lith/issues/472). Also from go-nfs 0.1.0: the gateway now
+  closes client connections when it shuts down, rather than leaving them open.
+
 ## [1.19.0] - 2026-12-20
 
 ### Changed
