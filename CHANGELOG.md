@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.19.1] - 2026-12-31
+
 ### Security
 
-- **NFS gateway: go-nfs 0.1.0 and go-nfs-client 0.0.1** (were 0.0.4 and a 2025 pseudo-version)
+- **NFS gateway: go-nfs 0.1.1 and go-nfs-client 0.0.1** (were 0.0.4 and a 2025 pseudo-version)
   for [GHSA-j2j9-wf64-fw9p](https://github.com/willscott/go-nfs/security/advisories/GHSA-j2j9-wf64-fw9p)
   (high). go-nfs 0.0.4 sized allocations from RPC and XDR lengths that the client declared,
   before the bytes arrived. Any unauthenticated client that could reach `lith serve nfs`'s port
@@ -22,8 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`lith serve nfs` serves NFSv3 only, explicitly.** go-nfs 0.1.0 adds NFSv4.0 and serves it by
   default. The gateway now pins v3, so a client mounting without `vers=3` gets PROG_MISMATCH
   and falls back to v3, as it did before. Whether to serve v4 is
-  [#472](https://github.com/scttfrdmn/lith/issues/472). Also from go-nfs 0.1.0: the gateway now
-  closes client connections when it shuts down, rather than leaving them open.
+  [#472](https://github.com/scttfrdmn/lith/issues/472).
+- Smaller gateway changes that come with go-nfs 0.1.x:
+  - The gateway closes client connections when it shuts down, rather than leaving them open.
+  - `showmount -e` now lists the export (`/`, everyone) instead of getting "procedure
+    unavailable".
+  - LINK is refused with NFS3ERR_ROFS, and FSINFO no longer advertises hard-link support.
+
+  Mounts, handles and reads are unchanged.
+- Dependency updates: aws/smithy-go 1.31.2.
 
 ## [1.19.0] - 2026-12-20
 
@@ -4033,7 +4042,8 @@ Hardening and docs currency from an external review of v0.2.0. No new mechanisms
 - In-process fake S3 (ListObjectsV2/HeadObject/GetObject with Range) backing all
   unit tests, which run with the race detector and touch no network.
 
-[Unreleased]: https://github.com/scttfrdmn/lith/compare/v1.19.0...HEAD
+[Unreleased]: https://github.com/scttfrdmn/lith/compare/v1.19.1...HEAD
+[1.19.1]: https://github.com/scttfrdmn/lith/compare/v1.19.0...v1.19.1
 [1.19.0]: https://github.com/scttfrdmn/lith/compare/v1.18.5...v1.19.0
 [1.18.5]: https://github.com/scttfrdmn/lith/compare/v1.18.4...v1.18.5
 [1.18.4]: https://github.com/scttfrdmn/lith/compare/v1.18.3...v1.18.4
