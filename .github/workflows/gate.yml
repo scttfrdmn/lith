@@ -25,7 +25,7 @@ jobs:
       - name: go vet
         run: go vet ./...
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a  # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6  # v10.0.0
         with:
           # Must track the Go in go.mod. go1.27.2 writes export data VERSION 5 and v2.13.2
           # reads at most 4, so the lint could not import sync/atomic and failed every
